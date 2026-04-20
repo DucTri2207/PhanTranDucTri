@@ -21,6 +21,11 @@ RESULT_COLUMNS = [
 ]
 
 
+def print_flush(*args, **kwargs):
+    kwargs.setdefault("flush", True)
+    print(*args, **kwargs)
+
+
 def str2bool(value):
     if isinstance(value, bool):
         return value
@@ -101,21 +106,24 @@ class ExperimentLogger:
         self.csv_path = None
 
     def log_start(self, device, args):
-        print(
+        print_flush(
             f"[{self.exp_name}] dataset={self.dataset} device={device} "
             f"epochs={args.epochs} patience={args.early_stop_patience} "
             f"save_dir={self.save_dir}"
         )
-        print(",".join(self.header))
+        print_flush(",".join(self.header))
+
+    def log_stage(self, message):
+        print_flush(f"[{self.exp_name}] {message}")
 
     def log_progress(self, fold_id, epoch, best_auc, stale_epochs):
-        print(format_progress(self.dataset, fold_id, epoch, best_auc, stale_epochs))
+        print_flush(format_progress(self.dataset, fold_id, epoch, best_auc, stale_epochs))
 
     def add_fold(self, fold_id, best_epoch, metrics):
         row = [f"Fold {fold_id}", best_epoch]
         row.extend(float(metrics[key]) for key in self.metric_keys)
         self.fold_rows.append(row)
-        print(",".join(map(str, row)))
+        print_flush(",".join(map(str, row)))
 
     def _summary_rows(self):
         values = np.array(
@@ -131,8 +139,8 @@ class ExperimentLogger:
 
     def finalize(self):
         mean_row, std_row, summary = self._summary_rows()
-        print(",".join(map(str, mean_row)))
-        print(",".join(map(str, std_row)))
+        print_flush(",".join(map(str, mean_row)))
+        print_flush(",".join(map(str, std_row)))
 
         if self.save_csv:
             filename = f"{self.num_folds}_fold_results_{timestamp_now()}.csv"
@@ -143,7 +151,7 @@ class ExperimentLogger:
                 writer.writerows(self.fold_rows)
                 writer.writerow(mean_row)
                 writer.writerow(std_row)
-            print(f"[{self.exp_name}] results_csv={self.csv_path}")
+            print_flush(f"[{self.exp_name}] results_csv={self.csv_path}")
 
         return summary, self.csv_path
 

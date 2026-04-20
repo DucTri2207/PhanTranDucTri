@@ -73,25 +73,48 @@ def clone_dataset_for_runtime(args):
 def main():
     parser = build_parser()
     args = parser.parse_args()
+    if hasattr(sys.stdout, "reconfigure"):
+        sys.stdout.reconfigure(line_buffering=True)
+    if hasattr(sys.stderr, "reconfigure"):
+        sys.stderr.reconfigure(line_buffering=True)
     torch.set_num_threads(args.cpu_threads)
     device = resolve_device(args.device)
     args.device = str(device)
     args.exp_name = "baseline_cpu"
     args.save_dir = default_save_dir(ROOT, args.dataset, args.exp_name, args.save_dir)
 
+    logger = ExperimentLogger(
+        dataset=args.dataset,
+        exp_name=args.exp_name,
+        save_dir=args.save_dir,
+        save_csv=args.save_csv,
+        num_folds=args.k_fold if args.max_folds <= 0 else min(args.k_fold, args.max_folds),
+    )
+    logger.log_stage(f"boot device={device} save_dir={args.save_dir}")
+
+    logger.log_stage("prepare_runtime_dataset")
     clone_dataset_for_runtime(args)
+    logger.log_stage("set_preprocess_device")
     data_preprocess_module.device = device
     amnt_module.device = device
 
+    logger.log_stage("set_global_seed")
     set_global_seed(args.random_seed)
 
+    logger.log_stage("get_data")
     data = get_data(args)
     args.drug_number = data["drug_number"]
     args.disease_number = data["disease_number"]
     args.protein_number = data["protein_number"]
+    logger.log_stage(
+        f"data_ready drug={args.drug_number} disease={args.disease_number} protein={args.protein_number}"
+    )
 
+    logger.log_stage("data_processing")
     data = data_processing(data, args)
+    logger.log_stage("k_fold")
     data = k_fold(data, args)
+    logger.log_stage("build_similarity_graphs")
     drdr_graph, didi_graph, data = dgl_similarity_graph(data, args)
 
     drdr_graph = drdr_graph.to(device)
@@ -102,18 +125,13 @@ def main():
     protein_feature = torch.FloatTensor(data["proteinfeature"]).to(device)
 
     run_folds = args.k_fold if args.max_folds <= 0 else min(args.k_fold, args.max_folds)
-    logger = ExperimentLogger(
-        dataset=args.dataset,
-        exp_name=args.exp_name,
-        save_dir=args.save_dir,
-        save_csv=args.save_csv,
-        num_folds=run_folds,
-    )
+    logger.num_folds = run_folds
     logger.log_start(device, args)
 
     cross_entropy = nn.CrossEntropyLoss()
 
     for fold_idx in range(run_folds):
+        logger.log_stage(f"fold={fold_idx} build_model")
         model = AMNTDDA(args).to(device)
         optimizer = optim.Adam(model.parameters(), weight_decay=args.weight_decay, lr=args.lr)
 
@@ -134,6 +152,7 @@ def main():
         X_test = torch.LongTensor(data["X_test"][fold_idx]).to(device)
         Y_test = data["Y_test"][fold_idx].flatten()
 
+        logger.log_stage(f"fold={fold_idx} build_heterograph")
         drdipr_graph, data = dgl_heterograph(data, data["X_train"][fold_idx], args)
         drdipr_graph = drdipr_graph.to(device)
 

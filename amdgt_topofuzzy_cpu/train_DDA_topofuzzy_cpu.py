@@ -78,33 +78,50 @@ def clone_dataset_for_runtime(args):
 def main():
     parser = build_parser()
     args = parser.parse_args()
+    if hasattr(sys.stdout, "reconfigure"):
+        sys.stdout.reconfigure(line_buffering=True)
+    if hasattr(sys.stderr, "reconfigure"):
+        sys.stderr.reconfigure(line_buffering=True)
     torch.set_num_threads(args.cpu_threads)
     device = resolve_device(args.device)
     args.device = str(device)
     args.exp_name = "amdgt_topofuzzy_cpu"
     args.save_dir = default_save_dir(ROOT, args.dataset, args.exp_name, args.save_dir)
 
-    clone_dataset_for_runtime(args)
-    set_global_seed(args.random_seed)
-
-    data = prepare_topofuzzy_data(args)
-    feature_dict = get_feature_dict(data)
-
-    drug_graph, disease_graph = build_similarity_graphs(data)
-    run_folds = args.k_fold if args.max_folds <= 0 else min(args.k_fold, args.max_folds)
-
     logger = ExperimentLogger(
         dataset=args.dataset,
         exp_name=args.exp_name,
         save_dir=args.save_dir,
         save_csv=args.save_csv,
-        num_folds=run_folds,
+        num_folds=args.k_fold if args.max_folds <= 0 else min(args.k_fold, args.max_folds),
     )
+    logger.log_stage(f"boot device={device} save_dir={args.save_dir}")
+
+    logger.log_stage("prepare_runtime_dataset")
+    clone_dataset_for_runtime(args)
+    logger.log_stage("set_global_seed")
+    set_global_seed(args.random_seed)
+
+    logger.log_stage("prepare_topofuzzy_data")
+    data = prepare_topofuzzy_data(args)
+    logger.log_stage(
+        "data_ready "
+        f"drug={data['drug_number']} disease={data['disease_number']} protein={data['protein_number']}"
+    )
+
+    logger.log_stage("build_feature_dict")
+    feature_dict = get_feature_dict(data)
+
+    logger.log_stage("build_similarity_graphs")
+    drug_graph, disease_graph = build_similarity_graphs(data)
+    run_folds = args.k_fold if args.max_folds <= 0 else min(args.k_fold, args.max_folds)
+    logger.num_folds = run_folds
     logger.log_start(device, args)
 
     criterion = nn.CrossEntropyLoss()
 
     for fold_idx in range(run_folds):
+        logger.log_stage(f"fold={fold_idx} build_model")
         model = TopoFuzzyHGTModel(args, device).to(device)
         optimizer = optim.Adam(model.parameters(), weight_decay=args.weight_decay, lr=args.lr)
 
@@ -125,6 +142,7 @@ def main():
         test_samples = torch.LongTensor(data["X_test"][fold_idx]).to(device)
         test_labels = data["Y_test"][fold_idx].flatten()
 
+        logger.log_stage(f"fold={fold_idx} build_heterograph")
         hetero_graph = build_bidirectional_heterograph(data, data["X_train"][fold_idx])
         hetero_graph = hetero_graph.to(device)
 
